@@ -116,24 +116,48 @@ public sealed partial class Bridge {
                 || Remote.Int(view.List+view.VersionOffset) != view.Version)
             throw ItemInventory.Stale();
     }
-    ItemRow DescribeItem(BagView bag, long item, int index) {
+    void ReadCultivation(long item, out int count, out bool combined) {
+        count = 0; combined = false;
+        long list = Remote.Ptr(item+ItemField(itemDataClass,"reinforces"));
+        if (list == 0) return;
+        long array;
+        ItemListData(list,256,out array,out count);
+        for (int i=0;i<count;i++) {
+            long roll = Remote.Ptr(array+32+8*i);
+            if (roll != 0 && Remote.Int(roll+ItemField(Remote.Ptr(roll),"name")) == ItemReinforceOption.CombinationName) {
+                combined = true;
+                break;
+            }
+        }
+    }
+    bool ValidCombinationItem(BagView bag, ItemAction predicate, long item) {
+        long boxed = ItemRequest(bag,predicate,item);
+        if (boxed == 0) throw InvalidInventory();
+        return Remote.Read(boxed+16,1)[0] != 0;
+    }
+    ItemRow DescribeItem(BagView bag, long item, int index, bool eligibility = false) {
         long kind = ItemClass(ref itemDataClass,"ItemData");
         if (item == 0 || Remote.Ptr(item) != kind) throw InvalidInventory();
         string resource = Remote.MString(Remote.Ptr(item+ItemField(kind,"resourceName","System.String")));
         if (String.IsNullOrEmpty(resource)) throw InvalidInventory();
+        int count; bool combined;
+        ReadCultivation(item,out count,out combined);
+        bool primary = eligibility && count == 0 && ValidCombinationItem(bag,ItemAction.CheckPrimary,item);
+        bool material = eligibility && ValidCombinationItem(bag,ItemAction.CheckMaterial,item);
         return new ItemRow(itemSession,bag.Inventory,item,index,resource,
             Remote.Int(item+ItemField(kind,"useLimit","System.Int32")), Remote.Int(item+ItemField(kind,"attackCount","System.Int32")),
             Remote.Int(item+ItemField(kind,"rarity","System.Int32")), Remote.Int(item+ItemField(kind,"rank","System.Int32")),
-            ItemNames.TypeName(Remote.Int(item+ItemField(kind,"itemType"))),bag.List,bag.Version);
+            ItemNames.TypeName(Remote.Int(item+ItemField(kind,"itemType"))),bag.List,bag.Version,
+            count,combined,primary,material);
     }
-    ItemRow[] InventoryRows(BagView bag) {
+    ItemRow[] InventoryRows(BagView bag, bool eligibility = false) {
         var rows = new List<ItemRow>();
         var seen = new HashSet<long>();
         for (int i=0;i<bag.Count;i++) {
             long item = Remote.Ptr(bag.Array+32+8*i);
             if (item == 0) continue;
             if (!seen.Add(item)) throw InvalidInventory();
-            rows.Add(DescribeItem(bag,item,i));
+            rows.Add(DescribeItem(bag,item,i,eligibility));
         }
         CheckBag(bag);
         return rows.ToArray();
@@ -145,7 +169,7 @@ public sealed partial class Bridge {
                 || row.Index >= bag.Count || Remote.Ptr(bag.Array+32+8*row.Index) != row.Instance
                 || !row.SameData(DescribeItem(bag,row.Instance,row.Index))) throw ItemInventory.Stale();
     }
-    public ItemRow[] ReadItems() { return InventoryRows(ItemBag()); }
+    public ItemRow[] ReadItems() { return InventoryRows(ItemBag(),eligibility:true); }
 
     string[] ItemEffects(ItemRow row, bool display) {
         long action = Remote.Ptr(row.Instance+ItemField(itemDataClass,"battleActionSetData"));
@@ -194,7 +218,8 @@ public sealed partial class Bridge {
         }
         Remote.Write(scratch+48,new byte[8]);
         if (beforeDispatch != null) beforeDispatch();
-        long result = ui.Api("runtime_invoke",method,bag.Service,parameters.Length==0?0:scratch+16,scratch+48);
+        bool isStatic = action == ItemAction.CheckPrimary || action == ItemAction.CheckMaterial;
+        long result = ui.Api("runtime_invoke",method,isStatic ? 0 : bag.Service,parameters.Length==0?0:scratch+16,scratch+48);
         CheckException();
         return result;
     }
@@ -229,7 +254,7 @@ public sealed partial class Bridge {
                     ItemRequest(bag,ItemAction.Remove,first:target.Index+1,beforeDispatch:()=>CheckSlot(bag,target));
                 }
                 bag=ItemBag(bag);
-                ItemRow[] after=InventoryRows(bag);
+                ItemRow[] after=InventoryRows(bag,eligibility:completed == targets.Length-1);
                 if (durability.HasValue) ItemInventory.Durability(before,after,target,durability.Value);
                 else ItemInventory.Removed(before,after,target);
                 before=after;
@@ -252,7 +277,7 @@ public sealed partial class Bridge {
         if (template == 0 || DescribeItem(bag,template,-1).Resource != resource)
             throw new InvalidOperationException("游戏中没有所选道具的模板。");
         ItemRequest(bag,ItemAction.Add,name,beforeDispatch:()=>CheckBag(bag));
-        ItemRow[] after=InventoryRows(ItemBag(bag));
+        ItemRow[] after=InventoryRows(ItemBag(bag),eligibility:true);
         ItemInventory.Added(before,after,resource);
         return after;
     }
@@ -310,7 +335,7 @@ public sealed partial class Bridge {
             CheckSlot(bag,basis); CheckCandidateRoll(bag,option);
         });
         bag=ItemBag(bag);
-        ItemRow[] after=InventoryRows(bag);
+        ItemRow[] after=InventoryRows(bag,eligibility:true);
         ItemRow added=ItemInventory.Added(before,after,basis.Resource);
         long history=Remote.Ptr(added.Instance+ItemField(itemDataClass,"reinforces"));
         long array; int count;
@@ -323,11 +348,9 @@ public sealed partial class Bridge {
     }
     void CheckPair(BagView bag, ItemRow primary, ItemRow material) {
         ConfirmGameSlot(bag,primary); ConfirmGameSlot(bag,material);
-        long okPrimary=ItemRequest(bag,ItemAction.CheckPrimary,primary.Instance);
-        if (okPrimary == 0 || Remote.Read(okPrimary+16,1)[0] == 0)
+        if (primary.IsCultivated || !ValidCombinationItem(bag,ItemAction.CheckPrimary,primary.Instance))
             throw new InvalidOperationException("所选道具不能作为合成基础。");
-        long okMaterial=ItemRequest(bag,ItemAction.CheckMaterial,material.Instance);
-        if (okMaterial == 0 || Remote.Read(okMaterial+16,1)[0] == 0)
+        if (!ValidCombinationItem(bag,ItemAction.CheckMaterial,material.Instance))
             throw new InvalidOperationException("所选道具不能作为合成材料。");
     }
     void CheckCombinationInputs(BagView bag,ItemRow primary,ItemRow material,ItemReinforceOption option) {
@@ -366,7 +389,7 @@ public sealed partial class Bridge {
         ItemRequest(bag,ItemAction.Combine,first:primary.Index+1,second:material.Index+1,third:plan.Option.Index,
             beforeDispatch:()=>CheckCombinationInputs(bag,primary,material,plan.Option));
         bag=ItemBag(bag);
-        ItemRow[] after=InventoryRows(bag);
+        ItemRow[] after=InventoryRows(bag,eligibility:true);
         ItemRow result=ItemInventory.Combined(before,after,plan);
         plan.CheckOutcome(result,ItemEffects(result,false));
         CheckSlot(bag,result);

@@ -16,7 +16,8 @@ for r in rows:
     t = r[5]
     t = t.replace('<BR>', '')
     t = t.replace('\\', '\\\\').replace('"', '\\"')
-    entries.append('  {%d,"%s"},' % (n, t))
+    categories = ''.join(', "' + name + '"' for name in r[7].split('|') if name)
+    entries.append('  {%d, new Entry("%s"%s)},' % (n, t, categories))
 
 body = '\n'.join(entries)
 
@@ -30,7 +31,12 @@ namespace Trainer {
 // 模板里的 {[VALUE]} / {[EFFECT_VALUE]} 显示时代入 reinforceValue；
 // 少数带图标或条件占位符的条目，用下面的替代表补成中文，补不到的整段删掉。
 public static class ReinforceNames {
- static readonly Dictionary<int,string> map=new Dictionary<int,string>{
+ sealed class Entry {
+  internal readonly string Text;
+  internal readonly string[] Groups;
+  internal Entry(string text, params string[] groups) { Text=text; Groups=groups; }
+ }
+ static readonly Dictionary<int,Entry> map=new Dictionary<int,Entry>{
 %s
  };
  static readonly Dictionary<string,string> ph=new Dictionary<string,string>{
@@ -41,8 +47,12 @@ public static class ReinforceNames {
   {"{[ACTION_OPTION]}",""},{"{[TARGET_OPTION]}",""},{"{[DESTINATION]}",""}
  };
  public static string Template(int name){
-  string t;
-  return map.TryGetValue(name,out t)?t:null;
+  Entry entry;
+  return map.TryGetValue(name,out entry)?entry.Text:null;
+ }
+ internal static bool InGroup(int id, string category) {
+  Entry entry;
+  return map.TryGetValue(id,out entry) ? Array.IndexOf(entry.Groups,category)>=0 : category=="状态与特殊效果";
  }
  public static string Render(int name,float value){
   string t=Template(name);

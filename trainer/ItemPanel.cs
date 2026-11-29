@@ -19,11 +19,18 @@ public sealed class ItemPanel : UserControl
     readonly Button apply = ActionButton("itemSetDurability", "应用耐久");
     readonly Button delete = ActionButton("itemDelete", "删除所选…");
     readonly TextBox search = new TextBox { Name = "itemSearch", Dock = DockStyle.Fill };
-    readonly ComboBox catalog = Picker("itemCatalog");
+    readonly ComboBox category = Picker("itemCategory");
+    readonly ListBox catalog = ChoiceList("itemCatalog");
+    readonly Label catalogCount = Caption("道具", "itemCatalogCount");
     readonly Button add = ActionButton("itemAdd", "添加到背包");
     readonly ComboBox primary = Picker("itemPrimary"), material = Picker("itemMaterial");
+    readonly CheckBox hideCultivated = new CheckBox { Name = "itemHideCultivated", Text = "隐藏已强化、已合成的材料", AutoSize = true };
     readonly Button preview = ActionButton("itemPreview", "预览合成…");
-    readonly ComboBox basis = Picker("itemBasis"), effects = Picker("itemReinforcements");
+    readonly ComboBox basis = Picker("itemBasis"), effectCategory = Picker("itemEffectCategory");
+    readonly TextBox effectSearch = new TextBox { Name = "itemEffectSearch", Dock = DockStyle.Fill };
+    readonly ListBox effects = ChoiceList("itemReinforcements");
+    readonly Label effectCount = Caption("词条", "itemEffectCount");
+    ItemReinforceOption[] currentOptions = new ItemReinforceOption[0];
     readonly Button prepare = ActionButton("itemLoadReinforcements", "刷新强化词条");
     readonly Button generate = ActionButton("itemGenerate", "生成新道具");
     readonly TextBox history = Readout("itemHistory");
@@ -64,7 +71,7 @@ public sealed class ItemPanel : UserControl
 
         var bag = Grid(45, 55);
         AddRow(bag, Caption("背包道具　·　Ctrl / Shift 可多选"), Caption("道具详情"));
-        bag.RowStyles.Add(new RowStyle(SizeType.Absolute, Font.Height * 11 + 8));
+        bag.RowStyles.Add(new RowStyle(SizeType.Absolute, Font.Height * 6 + 10));
         AddRow(bag, inventory, detail);
         AddRow(body, bag);
         var edit = Flow();
@@ -72,19 +79,33 @@ public sealed class ItemPanel : UserControl
         AddRow(body, edit);
 
         var tabs = new TabControl { Name = "itemActions", Dock = DockStyle.Fill,
-            Margin = new Padding(3, 7, 3, 4), Height = Font.Height * 8 + 12 };
+            Margin = new Padding(3, 5, 3, 3), Height = Font.Height * 11 + 66 };
         inventory.AccessibleName = "背包道具，可按 Ctrl 或 Shift 多选";
         detail.AccessibleName = "道具详情";
         search.AccessibleName = "搜索道具名称、资源名或来源";
+        category.AccessibleName = "道具分类";
+        category.Items.AddRange(ItemCatalog.Categories);
+        category.SelectedIndex = 0;
         catalog.AccessibleName = "可添加道具";
         primary.AccessibleName = "合成基础道具";
         material.AccessibleName = "合成材料道具";
+        material.FormattingEnabled = true;
+        material.Format += delegate(object sender, ListControlConvertEventArgs e)
+        {
+            var row = e.ListItem as ItemRow;
+            if (row != null) e.Value = "[" + row.CultivationLabel + "] " + row.ToString();
+        };
         basis.AccessibleName = "强化基础道具";
         effects.AccessibleName = "强化词条";
+        effectCategory.AccessibleName = "强化词条分类";
+        effectCategory.Items.AddRange(ReinforcementCategories.All);
+        effectCategory.SelectedIndex = 0;
+        effectSearch.AccessibleName = "搜索强化词条效果或数值";
         durability.AccessibleName = "所选道具目标耐久";
         var addPage = Page(tabs, "添加道具", 0, 100, 0);
-        AddRow(addPage, Caption("搜索"), search, Caption("名称 / 资源名 / 来源"));
-        AddRow(addPage, Caption("道具"), catalog, add);
+        AddFilters(addPage, category, search, "搜索名称 / 资源名 / 来源");
+        addPage.RowStyles.Add(new RowStyle(SizeType.Absolute, Font.Height * 6 + 10));
+        AddRow(addPage, catalogCount, catalog, add);
         var note = Caption("添加后进入当前背包。原作可能同时将它记入全局「已获得道具」。", "itemAcquisitionNote");
         AddRow(addPage, note);
         addPage.SetColumnSpan(note, 3);
@@ -93,13 +114,17 @@ public sealed class ItemPanel : UserControl
         AddRow(combinePage, Caption("基础"), primary);
         combinePage.SetColumnSpan(primary, 2);
         AddRow(combinePage, Caption("材料"), material, preview);
-        var consumption = Caption("请选择未强化的基础道具。确认合成后会消耗材料。");
+        AddRow(combinePage, hideCultivated);
+        combinePage.SetColumnSpan(hideCultivated, 3);
+        var consumption = Caption("基础道具须未强化、未合成。确认后会消耗选中的材料。");
         AddRow(combinePage, consumption);
         combinePage.SetColumnSpan(consumption, 3);
 
         var upgradePage = Page(tabs, "强化道具", 0, 100, 0);
         AddRow(upgradePage, Caption("原道具"), basis, prepare);
-        AddRow(upgradePage, Caption("词条"), effects, generate);
+        AddFilters(upgradePage, effectCategory, effectSearch, "搜索效果 / 数值");
+        upgradePage.RowStyles.Add(new RowStyle(SizeType.Absolute, Font.Height * 6 + 10));
+        AddRow(upgradePage, effectCount, effects, generate);
         var copyNote = Caption("生成一件带所选强化词条的新道具，保留原道具。");
         AddRow(upgradePage, copyNote);
         upgradePage.SetColumnSpan(copyNote, 3);
@@ -107,14 +132,20 @@ public sealed class ItemPanel : UserControl
         AddRow(body, tabs);
         history.AccessibleName = "道具操作记录";
         AddRow(body, Caption("操作记录"));
-        body.RowStyles.Add(new RowStyle(SizeType.Absolute, Font.Height * 5 + 8));
+        body.RowStyles.Add(new RowStyle(SizeType.Absolute, Font.Height * 3 + 8));
         AddRow(body, history);
 
         inventory.SelectedIndexChanged += async delegate { await ShowSelection(); };
         search.TextChanged += delegate { FilterCatalog(); };
+        category.SelectedIndexChanged += delegate { FilterCatalog(); };
         catalog.SelectedIndexChanged += delegate { SyncControls(); };
-        foreach (var box in new[] { primary, material, basis, effects })
-            box.SelectedIndexChanged += delegate { SyncControls(); };
+        primary.SelectedIndexChanged += delegate { if (!filling) FilterMaterials(); };
+        hideCultivated.CheckedChanged += delegate { FilterMaterials(); };
+        material.SelectedIndexChanged += delegate { SyncControls(); };
+        basis.SelectedIndexChanged += delegate { SyncControls(); };
+        effects.SelectedIndexChanged += delegate { SyncControls(); };
+        effectCategory.SelectedIndexChanged += delegate { FilterEffects(); };
+        effectSearch.TextChanged += delegate { FilterEffects(); };
         read.Click += async delegate { await ReadBag(); };
         apply.Click += async delegate { await SetDurability(); };
         delete.Click += async delegate { await DeleteSelected(); };
@@ -148,6 +179,20 @@ public sealed class ItemPanel : UserControl
     {
         return new ComboBox { Name = name, Dock = DockStyle.Fill, DropDownStyle = ComboBoxStyle.DropDownList,
             IntegralHeight = false, DropDownHeight = 220, DropDownWidth = 600 };
+    }
+
+    static ListBox ChoiceList(string name)
+    {
+        return new ListBox { Name = name, Dock = DockStyle.Fill, IntegralHeight = false, HorizontalScrollbar = true };
+    }
+
+    static void AddFilters(TableLayoutPanel page, ComboBox category, TextBox query, string searchLabel)
+    {
+        var filters = Grid(0, 30, 0, 70);
+        category.DropDownWidth = 180;
+        AddRow(filters, Caption("分类"), category, Caption(searchLabel), query);
+        AddRow(page, filters);
+        page.SetColumnSpan(filters, page.ColumnCount);
     }
 
     static FlowLayoutPanel Flow()
@@ -199,16 +244,49 @@ public sealed class ItemPanel : UserControl
     void FilterCatalog()
     {
         string query = search.Text.Trim();
-        catalog.BeginUpdate();
+        var matches = ItemCatalog.All.Where(entry => ItemCatalog.MatchesCategory(entry, category.SelectedItem as string) &&
+            (Contains(entry.Name, query) || Contains(entry.Resource, query) || Contains(entry.Tag, query)));
+        ShowChoices(catalog, matches.ToArray());
+        catalogCount.Text = "道具" + Environment.NewLine + (catalog.Items.Count == 0 ? "无匹配" : catalog.Items.Count + " 件");
+        SyncControls();
+    }
+
+    void FilterEffects()
+    {
+        var matches = currentOptions.Where(option => ReinforcementCategories.Matches(option, effectCategory.SelectedItem as string, effectSearch.Text));
+        ShowChoices(effects, matches.ToArray());
+        effectCount.Text = "词条";
+        if (currentOptions.Length > 0)
+            effectCount.Text += Environment.NewLine + (effects.Items.Count == 0 ? "无匹配" : effects.Items.Count + " 项");
+        SyncControls();
+    }
+
+    static void ShowChoices(ListBox list, object[] choices)
+    {
+        object selected = list.SelectedItem;
+        list.BeginUpdate();
         try
         {
-            catalog.Items.Clear();
-            foreach (CatalogEntry entry in ItemCatalog.All)
-                if (Contains(entry.Name, query) || Contains(entry.Resource, query) || Contains(entry.Tag, query))
-                    catalog.Items.Add(entry);
-            if (catalog.Items.Count > 0) catalog.SelectedIndex = 0;
+            list.Items.Clear();
+            list.Items.AddRange(choices);
+            if (selected != null && list.Items.Contains(selected)) list.SelectedItem = selected;
         }
-        finally { catalog.EndUpdate(); }
+        finally { list.EndUpdate(); }
+    }
+
+    void FilterMaterials()
+    {
+        var selected = material.SelectedItem as ItemRow;
+        var choices = inventory.Items.Cast<ItemRow>().Where(row => row.CanBeMaterial && row != primary.SelectedItem &&
+            (!hideCultivated.Checked || !row.IsCultivated)).ToArray();
+        material.BeginUpdate();
+        try
+        {
+            material.Items.Clear();
+            material.Items.AddRange(choices);
+            if (selected != null && material.Items.Contains(selected)) material.SelectedItem = selected;
+        }
+        finally { material.EndUpdate(); }
         SyncControls();
     }
 
@@ -227,10 +305,13 @@ public sealed class ItemPanel : UserControl
         inventory.Enabled = usable && loaded;
         durability.Enabled = apply.Enabled = delete.Enabled = writable && hasSelection;
         add.Enabled = writable && catalog.SelectedItem != null;
-        primary.Enabled = material.Enabled = basis.Enabled = writable && inventory.Items.Count > 0;
+        primary.Enabled = writable && primary.Items.Count > 0;
+        material.Enabled = writable && material.Items.Count > 0;
+        basis.Enabled = hideCultivated.Enabled = writable && inventory.Items.Count > 0;
         preview.Enabled = writable && primary.SelectedItem != null && material.SelectedItem != null &&
             !Object.ReferenceEquals(primary.SelectedItem, material.SelectedItem);
         prepare.Enabled = writable && inventory.Items.Count > 0;
+        effectCategory.Enabled = effectSearch.Enabled = writable && currentOptions.Length > 0;
         effects.Enabled = writable && effects.Items.Count > 0;
         generate.Enabled = writable && basis.SelectedItem != null && effects.SelectedItem != null;
     }
@@ -244,11 +325,15 @@ public sealed class ItemPanel : UserControl
         {
             loaded = rows != null;
             inventory.Items.Clear();
-            foreach (ComboBox box in new[] { primary, material, basis, effects }) box.Items.Clear();
+            foreach (ComboBox box in new[] { primary, material, basis }) box.Items.Clear();
+            currentOptions = new ItemReinforceOption[0];
+            FilterEffects();
             if (loaded)
             {
                 inventory.Items.AddRange(rows);
-                foreach (ComboBox box in new[] { primary, material, basis }) box.Items.AddRange(rows);
+                primary.Items.AddRange(rows.Where(row => row.CanBePrimary).ToArray());
+                FilterMaterials();
+                basis.Items.AddRange(rows);
             }
             detail.Text = !loaded ? "" : rows.Length == 0 ? "背包为空。" : "选择一件道具，查看耐久和词条。";
         }
@@ -418,11 +503,13 @@ public sealed class ItemPanel : UserControl
 
     async Task RefreshEffects(int stamp)
     {
-        effects.Items.Clear();
+        currentOptions = new ItemReinforceOption[0];
+        FilterEffects();
         var options = (ItemReinforceOption[])await run(true, b => b.ReadItemReinforcements());
         if (!Current(stamp)) return;
-        effects.Items.AddRange(options);
-        Report("已刷新 " + options.Length + " 个强化词条。");
+        currentOptions = options;
+        FilterEffects();
+        Report("已刷新强化词条。");
     }
 
     async Task PrepareEffects()

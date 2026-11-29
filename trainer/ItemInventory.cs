@@ -8,28 +8,37 @@ public sealed class ItemRow {
     internal readonly object Session;
     internal readonly long Bag, Instance, Collection;
     internal readonly int Revision;
+    readonly int reinforceCount;
+    readonly bool combined;
     public readonly int Index, UseLimit, AttackCount, Rarity, Rank;
     public readonly string Resource, Name, TypeName;
+    public readonly bool CanBePrimary, CanBeMaterial;
+    public bool IsCultivated { get { return reinforceCount > 0 || combined; } }
+    public string CultivationLabel { get { return combined ? "已合成" : IsCultivated ? "已强化" : "未强化"; } }
 
     internal ItemRow(object session, long bag, long instance, int index, string resource,
                      int useLimit, int attackCount, int rarity, int rank, string typeName,
-                     long collection = 0, int revision = 0) {
+                     long collection = 0, int revision = 0, int reinforceCount = 0, bool combined = false,
+                     bool nativePrimary = false, bool nativeMaterial = false) {
         Session = session; Bag = bag; Instance = instance; Index = index;
         Resource = resource; UseLimit = useLimit; AttackCount = attackCount;
         Rarity = rarity; Rank = rank; TypeName = typeName;
         Collection = collection; Revision = revision;
+        this.reinforceCount = reinforceCount; this.combined = combined;
+        CanBePrimary = nativePrimary && !IsCultivated; CanBeMaterial = nativeMaterial;
         CatalogEntry entry = ItemCatalog.Find(resource);
         Name = entry == null ? ItemNames.Of(resource) : entry.Name;
     }
     internal bool SameData(ItemRow other, bool includeUses = true) {
         return Resource == other.Resource && (!includeUses || UseLimit == other.UseLimit)
             && AttackCount == other.AttackCount && Rarity == other.Rarity && Rank == other.Rank
-            && TypeName == other.TypeName;
+            && TypeName == other.TypeName && reinforceCount == other.reinforceCount && combined == other.combined;
     }
     public override string ToString() { return (Index + 1) + ". " + Name + "　耐久 " + UseLimit; }
 }
 
 public sealed class ItemReinforceOption {
+    internal const int CombinationName = 65;
     internal readonly object Session;
     internal readonly long Bag, List, Instance;
     internal readonly int Index, NameId, Rarity, Rank, State;
@@ -40,7 +49,7 @@ public sealed class ItemReinforceOption {
         Session = session; Bag = bag; List = list; Instance = instance; Index = index;
         NameId = name; Value = value; Rarity = rarity; Rank = rank; State = state; Format = format;
     }
-    internal bool Fusion { get { return NameId == 65 || (Format ?? "").Contains("hasNoPreventItemCombinationEffect"); } }
+    internal bool Fusion { get { return NameId == CombinationName || (Format ?? "").Contains("hasNoPreventItemCombinationEffect"); } }
     internal bool SameRoll(ItemReinforceOption other) {
         return other != null && NameId == other.NameId && Value == other.Value && Rarity == other.Rarity
             && Rank == other.Rank && State == other.State && Format == other.Format;

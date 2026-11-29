@@ -47,7 +47,7 @@ def compatibility_report(cache, generation_name, report, *, show):
     font_warning = report.get("fontWarning")
     path = _check_path(cache / "replay-compatibility.txt", allow_missing=True)
     summary = f"当前可播放 {report['scenes']} 段剧情、{report['artworks']} 幅独立画稿。"
-    lines = ["原作剧情回放 V1.7 兼容性报告", summary, "本次副本目录 " + report["gameRoot"]]
+    lines = ["原作剧情回放 V1.7.1 兼容性报告", summary, "本次副本目录 " + report["gameRoot"]]
     if excluded:
         lines.extend(["", "本版游戏中未开放的回放入口"] + [f"{key}　{value}" for key, value in sorted(excluded.items())])
     if presets:
@@ -96,7 +96,7 @@ def compatibility_report(cache, generation_name, report, *, show):
             if notify_font:
                 details.append(notify_font)
             details.append(f"完整说明位于\n{path}\n\n点击确定启动回放。")
-            ctypes.windll.user32.MessageBoxW(None, "\n\n".join(details), "原作剧情回放 V1.7", 64)
+            ctypes.windll.user32.MessageBoxW(None, "\n\n".join(details), "原作剧情回放 V1.7.1", 64)
             atomic_json(notice, {"seen": signature})
     return str(display_path(path))
 
@@ -236,5 +236,5 @@ if __name__ == "__main__":
     except Exception as error:
         if sys.stderr:
             raise
-        ctypes.windll.user32.MessageBoxW(None, str(error), "原作剧情回放 V1.7", 16)
+        ctypes.windll.user32.MessageBoxW(None, str(error), "原作剧情回放 V1.7.1", 16)
         sys.exit(1)

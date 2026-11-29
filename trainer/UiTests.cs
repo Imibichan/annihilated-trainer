@@ -24,7 +24,7 @@ class UiTests
             Check(tabs.TabPages.Count == 4, "four tabs including inventory");
             Check(tabs.SelectedIndex == 0, "standard startup opens role and battle");
             Check(tabs.TabPages[1].Text == "道具修改", "inventory follows stats");
-            Check(form.Text.Contains("v1.7"), "version");
+            Check(form.Text.Contains("v1.7.1"), "version");
             Check(tabs.TabPages[2].Text.Contains("剧透"), "spoiler tab");
             var saves = tabs.TabPages[2].Controls[0];
             Check(saves is UserControl, "save panel");

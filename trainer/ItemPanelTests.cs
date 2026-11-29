@@ -58,8 +58,8 @@ internal static class ItemPanelTests
     static void LoadedBagActions(bool readOnly)
     {
         object session = new object();
-        var wand = new ItemRow(session, 1, 4, 0, "barrierWand", 12, 3, 1, 1, "Wand");
-        var cloak = new ItemRow(session, 1, 6, 1, "avoidCloak", 9, 0, 1, 1, "Cloak");
+        var wand = new ItemRow(session, 1, 4, 0, "barrierWand", 12, 3, 1, 1, "Wand", nativePrimary: true, nativeMaterial: true);
+        var cloak = new ItemRow(session, 1, 6, 1, "avoidCloak", 9, 0, 1, 1, "Cloak", nativePrimary: true, nativeMaterial: true);
         var rows = new[] { wand, cloak };
         var option = new ItemReinforceOption(session, 1, 2, 3, 0, 4, 5, 1, 1, 0, "");
         var replies = new Queue<object>();
@@ -97,6 +97,8 @@ internal static class ItemPanelTests
             var apply = Find<Button>(panel, "itemSetDurability");
             var delete = Find<Button>(panel, "itemDelete");
             var add = Find<Button>(panel, "itemAdd");
+            var catalog = Find<ListBox>(panel, "itemCatalog");
+            catalog.SelectedIndex = 0;
             var prepare = Find<Button>(panel, "itemLoadReinforcements");
             Check(apply.Enabled == !readOnly && delete.Enabled == !readOnly && add.Enabled == !readOnly && prepare.Enabled == !readOnly,
                 "populated read-only bag cannot edit, delete, add or prepare options");
@@ -114,9 +116,9 @@ internal static class ItemPanelTests
             var first = Find<ComboBox>(panel, "itemPrimary");
             var second = Find<ComboBox>(panel, "itemMaterial");
             var preview = Find<Button>(panel, "itemPreview");
-            first.SelectedIndex = second.SelectedIndex = 0;
-            Check(!preview.Enabled, "one item cannot be its own material");
-            second.SelectedIndex = 1;
+            first.SelectedItem = wand;
+            Check(!second.Items.Contains(wand) && !preview.Enabled, "one item cannot be its own material");
+            second.SelectedItem = cloak;
             var plan = new ItemCombination(wand, cloak, option, wand, new[] { "词条" });
             replies.Enqueue(plan);
             InspectDialog(host, dialog =>
@@ -133,13 +135,33 @@ internal static class ItemPanelTests
             read.PerformClick();
             actions.SelectedIndex = 2;
             var basis = Find<ComboBox>(panel, "itemBasis");
-            var effects = Find<ComboBox>(panel, "itemReinforcements");
+            var effects = Find<ListBox>(panel, "itemReinforcements");
+            var effectSearch = Find<TextBox>(panel, "itemEffectSearch");
+            var effectCategory = Find<ComboBox>(panel, "itemEffectCategory");
             var generate = Find<Button>(panel, "itemGenerate");
             basis.SelectedIndex = 1;
-            replies.Enqueue(new[] { option });
+            var otherOption = new ItemReinforceOption(session, 1, 2, 13, 1, 0, 10, 1, 1, 0, "");
+            var fusionOption = new ItemReinforceOption(session, 1, 2, 14, 2, 65, 0, 1, 1, 0, "");
+            replies.Enqueue(new[] { option, otherOption, fusionOption });
             prepare.PerformClick();
-            Check(permissions.Last() && !generate.Enabled && effects.Items.Count == 1, "preparation is write-gated and requires a subsequent option choice");
+            Check(permissions.Last() && !generate.Enabled && effects.Items.Count == 2, "preparation is write-gated and requires a subsequent option choice");
             effects.SelectedIndex = 0;
+            int callsAfterPreparation = permissions.Count;
+            effectSearch.Text = option.Description;
+            Check(effects.Items.Count == 1 && effects.SelectedItem == option && generate.Enabled, "rendered text keeps the actual chosen live option");
+            effectSearch.Text = "0_no_such_effect_0";
+            Check(effects.Items.Count == 0 && effects.SelectedIndex == -1 && !generate.Enabled && effectSearch.Enabled,
+                "empty search hides the old effect and lets the user change the filter");
+            Check(Find<Label>(panel, "itemEffectCount").Text.Contains("无匹配"), "empty filtered roll is distinguished from a roll that has not been loaded");
+            effectSearch.Clear();
+            Check(effects.Items.Count == 2 && effects.SelectedIndex == -1 && !generate.Enabled, "restoring results requires a new choice");
+            effectCategory.SelectedItem = "光标与判定";
+            Check(effects.Items.Count == 1 && effects.Items[0] == otherOption, "effect category keeps only matching objects from this roll");
+            effectSearch.Text = option.Description;
+            Check(effects.Items.Count == 0 && permissions.Count == callsAfterPreparation, "category and text intersect without rerolling");
+            effectCategory.SelectedItem = "全部";
+            effectSearch.Clear();
+            effects.SelectedItem = option;
             replies.Enqueue(rows.Concat(new[] { wand }).ToArray());
             generate.PerformClick();
             Check(permissions.Last() && bag.Items.Count == 3 && status.Text.Contains("保留"), "generation reports a retained original and refreshes the bag");
@@ -154,6 +176,7 @@ internal static class ItemPanelTests
 
             actions.SelectedIndex = 0;
             Find<TextBox>(panel, "itemSearch").Text = "barrierWand";
+            catalog.SelectedIndex = 0;
             replies.Enqueue(rows.Concat(new[] { wand }).ToArray());
             add.PerformClick();
             Check(permissions.Last() && bag.Items.Count == 3 && status.Text.Contains("守护之杖"), "adding a catalog match refreshes the bag and reports its name");
@@ -166,8 +189,8 @@ internal static class ItemPanelTests
             actions.SelectedIndex = 1;
             replies.Enqueue(rows);
             read.PerformClick();
-            first.SelectedIndex = 0;
-            second.SelectedIndex = 1;
+            first.SelectedItem = wand;
+            second.SelectedItem = cloak;
             int beforePreview = permissions.Count;
             replies.Enqueue(plan);
             replies.Enqueue(new[] { wand });
@@ -182,8 +205,8 @@ internal static class ItemPanelTests
             prepare.PerformClick();
             effects.SelectedIndex = 0;
             actions.SelectedIndex = 1;
-            first.SelectedIndex = 0;
-            second.SelectedIndex = 1;
+            first.SelectedItem = wand;
+            second.SelectedItem = cloak;
             int beforeCancel = permissions.Count;
             replies.Enqueue(new ItemCombinationOptionsRequiredException());
             InspectDialog(host, dialog =>
@@ -219,6 +242,126 @@ internal static class ItemPanelTests
             Application.DoEvents();
             Check(status.Height <= status.Font.Height * 2 && !panel.HorizontalScroll.Visible &&
                 Find<TextBox>(panel, "itemHistory").Text.Contains(error), "long errors stay in the log without pushing the inventory off screen");
+        }
+    }
+
+    static void ModifiedMaterials()
+    {
+        object session = new object();
+        var plain = new ItemRow(session, 1, 10, 0, "ironSword", 9, 1, 1, 1, "Sword", nativePrimary: true, nativeMaterial: true);
+        var other = new ItemRow(session, 1, 11, 1, "ironSword", 8, 1, 1, 1, "Sword", nativePrimary: true, nativeMaterial: true);
+        var reinforced = new ItemRow(session, 1, 12, 2, "ironSword", 7, 1, 1, 1, "Sword", reinforceCount: 1, nativeMaterial: true);
+        var fused = new ItemRow(session, 1, 13, 3, "ironSword", 6, 1, 1, 1, "Sword", reinforceCount: 1, combined: true, nativeMaterial: true);
+        var invalid = new ItemRow(session, 1, 14, 4, "ironSword", 5, 1, 1, 1, "Sword");
+        var rows = new[] { plain, other, reinforced, fused, invalid };
+        using (var host = new Form { Opacity = 0, ShowInTaskbar = false, StartPosition = FormStartPosition.Manual,
+            Location = new Point(-16000, -16000), ClientSize = new Size(720, 630) })
+        using (var panel = new ItemPanel(false, (write, action) => Task.FromResult((object)rows)))
+        {
+            host.Controls.Add(panel);
+            host.Show();
+            panel.ConnectionChanged(true, true);
+            Find<Button>(panel, "itemRead").PerformClick();
+            Find<TabControl>(panel, "itemActions").SelectedIndex = 1;
+            var primary = Find<ComboBox>(panel, "itemPrimary");
+            var material = Find<ComboBox>(panel, "itemMaterial");
+            var hide = Find<CheckBox>(panel, "itemHideCultivated");
+            var preview = Find<Button>(panel, "itemPreview");
+            Check(primary.Items.Cast<ItemRow>().SequenceEqual(new[] { plain, other }), "only eligible plain copies can be bases");
+            primary.SelectedItem = plain;
+            Check(!hide.Checked && material.Items.Cast<ItemRow>().SequenceEqual(new[] { other, reinforced, fused }),
+                "eligible modified materials are shown by default and the chosen base is omitted");
+            Check(material.GetItemText(other).Contains("[未强化]") && material.GetItemText(reinforced).Contains("[已强化]") &&
+                material.GetItemText(fused).Contains("[已合成]"), "same-name material choices show their cultivation history");
+            material.SelectedItem = fused;
+            primary.SelectedItem = other;
+            Check(material.SelectedItem == fused && preview.Enabled, "changing bases keeps an eligible selected material");
+            hide.Checked = true;
+            Check(material.Items.Count == 1 && material.Items[0] == plain && material.SelectedIndex == -1 && !preview.Enabled,
+                "hiding a selected cultivated material leaves no substitute selected");
+            hide.Checked = false;
+            material.SelectedItem = plain;
+            primary.SelectedItem = plain;
+            Check(material.SelectedIndex == -1 && !preview.Enabled, "making the current material the base clears it");
+            panel.ConnectionChanged(false, false);
+            panel.ConnectionChanged(true, true);
+            Check(primary.Items.Count == 0 && material.Items.Count == 0 && !preview.Enabled, "reconnect discards both fusion targets");
+        }
+    }
+
+    static void ReconnectWhileLoadingEffects()
+    {
+        var row = new ItemRow(new object(), 1, 10, 0, "ironSword", 9, 1, 1, 1, "Sword");
+        var oldOption = new ItemReinforceOption(row.Session, 1, 2, 12, 0, 3, 2, 1, 1, 0, "");
+        var pending = new TaskCompletionSource<object>();
+        using (var host = new Form { Opacity = 0, ShowInTaskbar = false, StartPosition = FormStartPosition.Manual,
+            Location = new Point(-16000, -16000), ClientSize = new Size(720, 630) })
+        using (var panel = new ItemPanel(false, (write, action) => write ? pending.Task : Task.FromResult((object)new[] { row })))
+        {
+            host.Controls.Add(panel);
+            host.Show();
+            panel.ConnectionChanged(true, true);
+            var read = Find<Button>(panel, "itemRead");
+            read.PerformClick();
+            Find<TabControl>(panel, "itemActions").SelectedIndex = 2;
+            var prepare = Find<Button>(panel, "itemLoadReinforcements");
+            var effects = Find<ListBox>(panel, "itemReinforcements");
+            prepare.PerformClick();
+            Check(!prepare.Enabled && !read.Enabled, "a pending roll prevents a second refresh");
+            panel.ConnectionChanged(false, false);
+            panel.ConnectionChanged(true, false);
+            read.PerformClick();
+            var status = Find<Label>(panel, "itemStatus");
+            string current = status.Text;
+            pending.SetResult(new[] { oldOption });
+            Application.DoEvents();
+            Find<TextBox>(panel, "itemEffectSearch").Text = oldOption.Description;
+            Check(effects.Items.Count == 0 && status.Text == current && !prepare.Enabled &&
+                !Find<Button>(panel, "itemGenerate").Enabled, "a previous session's pending roll stays discarded after a read-only reconnect");
+        }
+    }
+
+    static void VisibleIn(Control child, Control container)
+    {
+        Rectangle bounds = child.RectangleToScreen(child.ClientRectangle);
+        for (Control parent = child.Parent; parent != null; parent = parent.Parent)
+        {
+            Rectangle viewport = parent.RectangleToScreen(parent.ClientRectangle);
+            Check(viewport.Contains(bounds), child.Name + " is visible inside " + parent.GetType().Name + " (" + bounds + " within " + viewport + ")");
+            if (parent == container) break;
+        }
+    }
+
+    static void StandardWindowLayout()
+    {
+        using (var host = new TrainerWindow(true, true) { Opacity = 0, ShowInTaskbar = false,
+            StartPosition = FormStartPosition.Manual, Location = new Point(-16000, -16000) })
+        {
+            host.Show();
+            var outer = host.Controls.OfType<TabControl>().Single();
+            outer.SelectedIndex = 1;
+            Application.DoEvents();
+            var panel = Find<ItemPanel>(host, "itemPanel");
+            var actions = Find<TabControl>(panel, "itemActions");
+            Check(!panel.HorizontalScroll.Visible && !panel.VerticalScroll.Visible, "standard inventory window fits without scrolling");
+            foreach (string name in new[] { "itemCreditName", "itemAcquisitionNote", "itemSetDurability", "itemDelete", "itemAdd", "itemHistory" })
+                VisibleIn(Find<Control>(panel, name), host);
+            foreach (var entry in new[] { new { Page = 0, List = "itemCatalog" }, new { Page = 2, List = "itemReinforcements" } })
+            {
+                actions.SelectedIndex = entry.Page;
+                Application.DoEvents();
+                var choices = Find<ListBox>(panel, entry.List);
+                Check(choices.ClientSize.Height >= choices.ItemHeight * 4, entry.List + " shows at least four rows together");
+                VisibleIn(choices, host);
+            }
+            VisibleIn(Find<Button>(panel, "itemGenerate"), host);
+            VisibleIn(Find<Button>(panel, "itemLoadReinforcements"), host);
+            actions.SelectedIndex = 1;
+            VisibleIn(Find<Button>(panel, "itemPreview"), host);
+            outer.SelectedIndex = 2;
+            Application.DoEvents();
+            foreach (string name in new[] { "saveDirectory", "saveInspect", "saveBackup", "saveRepair", "saveRestore" })
+                VisibleIn(Find<Control>(outer.SelectedTab, name), host);
         }
     }
 
@@ -265,13 +408,25 @@ internal static class ItemPanelTests
                 if (readOnly)
                     foreach (string name in writes) Check(!Find<Button>(panel, name).Enabled, "read-only: " + name);
                 var search = Find<TextBox>(panel, "itemSearch");
-                var catalog = Find<ComboBox>(panel, "itemCatalog");
+                var catalog = Find<ListBox>(panel, "itemCatalog");
+                Check(catalog.ClientSize.Height >= catalog.ItemHeight * 4, "at least four catalog choices are visible without opening a menu");
+                var category = Find<ComboBox>(panel, "itemCategory");
                 search.Text = "BARRIERWAND";
                 Check(catalog.Items.Count == 1 && catalog.Items[0].ToString().Contains("守护之杖"), "search matches a resource regardless of case");
+                catalog.SelectedIndex = 0;
+                var wand = (CatalogEntry)catalog.SelectedItem;
+                category.SelectedItem = "攻击";
+                Check(catalog.Items.Count == 0 && catalog.SelectedIndex == -1, "item name search respects the selected game category");
+                category.SelectedItem = "格挡";
+                Check(catalog.Items.Count == 1 && catalog.Items[0] == wand && catalog.SelectedIndex == -1, "switching back keeps results available for explicit selection");
+                search.Text = "宝箱池";
+                Check(catalog.Items.Contains(wand) && catalog.Items.Cast<CatalogEntry>().All(x => x.Tag.Contains("宝箱池")), "source search within game category");
+                category.SelectedItem = "全部";
                 search.Text = "轻身斗篷";
                 Check(catalog.Items.Count == 1 && catalog.Items[0].ToString().Contains("avoidCloak"), "search matches a Chinese name");
                 search.Text = "0_no_such_item_0";
                 Check(catalog.Items.Count == 0 && !Find<Button>(panel, "itemAdd").Enabled, "no match cannot add an old selection");
+                Check(Find<Label>(panel, "itemCatalogCount").Text.Contains("无匹配"), "catalog shows when its two filters have no match");
                 read.PerformClick();
                 Check(reads == 1 && !read.Enabled, "in-flight refresh disables duplicate reads");
                 connect.Invoke(panel, new object[] { false, false });
@@ -285,6 +440,9 @@ internal static class ItemPanelTests
         }
         LoadedBagActions(true);
         LoadedBagActions(false);
+        ModifiedMaterials();
+        ReconnectWhileLoadingEffects();
+        StandardWindowLayout();
         Console.WriteLine("PASS " + checks + " inventory UI assertions");
     }
 }

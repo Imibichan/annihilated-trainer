@@ -28,7 +28,28 @@ public static class ItemInventoryTests {
     static ItemReinforceOption Option(long instance, float value, int name = 1) {
         return new ItemReinforceOption(Session, 9, 12, instance, 3, name, value, 1, 1, 0, "");
     }
+    static ItemRow Sword(int count, bool fused, bool primary, bool material) {
+        return new ItemRow(Session,9,100,0,"ironSword",5,1,1,1,"剑",
+            reinforceCount:count,combined:fused,nativePrimary:primary,nativeMaterial:material);
+    }
     public static int Main() {
+        var plain = Sword(0,false,true,true);
+        var enhancedSword = Sword(1,false,true,true);
+        var fusedSword = Sword(2,true,true,true);
+        var forbidden = Sword(0,false,false,false);
+        Check(plain.CanBePrimary && plain.CanBeMaterial && !plain.IsCultivated && plain.CultivationLabel=="未强化",
+            "an eligible pristine iron sword can occupy either role");
+        Check(!enhancedSword.CanBePrimary && enhancedSword.CanBeMaterial && enhancedSword.IsCultivated
+            && enhancedSword.CultivationLabel=="已强化", "a strengthened sword can only be material even if native allows a base");
+        Check(!fusedSword.CanBePrimary && fusedSword.CanBeMaterial && fusedSword.IsCultivated
+            && fusedSword.CultivationLabel=="已合成", "fusion history takes precedence and does not disqualify native material");
+        Check(!forbidden.CanBePrimary && !forbidden.CanBeMaterial && !forbidden.IsCultivated,
+            "a pristine item still needs native eligibility");
+        Check(!Sword(1,false,false,false).CanBeMaterial && !Sword(1,true,false,false).CanBeMaterial,
+            "cultivation cannot override native rejection of a material");
+        Reject(()=>ItemInventory.Selection(new[]{enhancedSword},new[]{plain}),"in-place reinforcement after selecting pristine sword accepted");
+        Reject(()=>ItemInventory.Selection(new[]{Sword(1,true,true,true)},new[]{enhancedSword}),"in-place fusion history change accepted");
+        Reject(()=>ItemInventory.Selection(new[]{Sword(3,true,true,true)},new[]{fusedSword}),"a later reinforcement of an already combined item accepted");
         ItemRow a=Row(0,100), b=Row(1,101), c=Row(2,105);
         var before=new[]{a,b,c};
         Check(ItemInventory.Selection(before,new[]{a,b}).Length==2, "two duplicate resources are distinct inventory items");
