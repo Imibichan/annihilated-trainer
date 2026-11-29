@@ -11,6 +11,8 @@ using Trainer;
 
 public sealed class TrainerWindow : Form {
  readonly bool readOnly;Bridge bridge;bool busy,automatic,closePending;readonly Label connection=new Label(),note=new Label();
+ readonly ItemPanel itemPanel;
+ int pendingItemOperations;
  readonly SemaphoreSlim operationGate=new SemaphoreSlim(1,1);
  readonly Button connect=new Button(),refresh=new Button(),heal=new Button(),restore=new Button();
  readonly Label curseBalance=new Label();
@@ -26,7 +28,7 @@ public sealed class TrainerWindow : Form {
  public TrainerWindow(bool inspectOnly,bool offlinePreview=false):this(inspectOnly,offlinePreview,false){}
  public TrainerWindow(bool inspectOnly,bool offlinePreview,bool openGallery){readOnly=inspectOnly;
   Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);
-  Text="勇者小队全灭了 · 修改器 v1.6.2 · 原作剧情回放"+(readOnly?"（只读检查）":"");Font=new Font("Microsoft YaHei UI",10);ClientSize=new Size(740,675);MinimumSize=new Size(756,714);MaximumSize=MinimumSize;StartPosition=FormStartPosition.CenterScreen;FormBorderStyle=FormBorderStyle.FixedSingle;MaximizeBox=false;AutoScaleMode=AutoScaleMode.Font;BackColor=Color.FromArgb(246,247,250);
+  Text="勇者小队全灭了 · 修改器 v1.7 · 道具修改与原作剧情回放"+(readOnly?"（只读检查）":"");Font=new Font("Microsoft YaHei UI",10);ClientSize=new Size(740,675);MinimumSize=new Size(756,714);MaximumSize=MinimumSize;StartPosition=FormStartPosition.CenterScreen;FormBorderStyle=FormBorderStyle.FixedSingle;MaximizeBox=false;AutoScaleMode=AutoScaleMode.Font;BackColor=Color.FromArgb(246,247,250);
   var title=new Label{Text="勇者小队全灭了",Font=new Font(Font.FontFamily,17,FontStyle.Bold),Location=new Point(22,17),AutoSize=true};Controls.Add(title);
   var guide=new Label{Text="保持修改器打开，额外加成会随升级保留。重启游戏后重新连接。",Location=new Point(24,54),Size=new Size(668,25),ForeColor=Color.DimGray};Controls.Add(guide);
   connect.Text="连接游戏";connect.SetBounds(24,89,140,36);connect.Click+=async delegate{await Connect();};Controls.Add(connect);
@@ -55,7 +57,12 @@ public sealed class TrainerWindow : Form {
   note.Text="单次回复，不锁血；不超过满血，已倒下的角色不复活。";note.SetBounds(24,516,668,28);note.ForeColor=Color.DimGray;Controls.Add(note);
   history.SetBounds(24,551,668,80);history.Multiline=true;history.ReadOnly=true;history.ScrollBars=ScrollBars.Vertical;history.BackColor=Color.White;history.BorderStyle=BorderStyle.FixedSingle;history.Font=new Font(Font.FontFamily,9);Controls.Add(history);
   timer.Interval=1000;timer.Tick+=async delegate{await AutomaticGrowth();};timer.Start();SetEnabled();Log("就绪。四维按人物保存额外加成；修改前请保留正常存档。");
-  var mainPage=new TabPage("角色与战斗");var existing=Controls.Cast<Control>().ToArray();foreach(Control c in existing){Controls.Remove(c);mainPage.Controls.Add(c);}var tabs=new TabControl{Dock=DockStyle.Fill};tabs.TabPages.Add(mainPage);var savesPage=new TabPage("存档（含剧透）");savesPage.Controls.Add(new SavePanel(readOnly));tabs.TabPages.Add(savesPage);Controls.Add(tabs);
+  var mainPage=new TabPage("角色与战斗");var existing=Controls.Cast<Control>().ToArray();foreach(Control c in existing){Controls.Remove(c);mainPage.Controls.Add(c);}var tabs=new TabControl{Dock=DockStyle.Fill};tabs.TabPages.Add(mainPage);
+  itemPanel = new ItemPanel(readOnly, RunItemOperation);
+  var itemsPage = new TabPage("道具修改");
+  itemsPage.Controls.Add(itemPanel);
+  tabs.TabPages.Add(itemsPage);
+  var savesPage=new TabPage("存档（含剧透）");savesPage.Controls.Add(new SavePanel(readOnly));tabs.TabPages.Add(savesPage);Controls.Add(tabs);
   var galleryPage=new TabPage("剧情回放");var gallery=new GalleryPanel(readOnly);galleryPage.Controls.Add(gallery);tabs.TabPages.Add(galleryPage);
   if(openGallery)tabs.SelectedTab=galleryPage;
   tabs.Selected+=async delegate{if(tabs.SelectedTab==galleryPage)await gallery.RefreshState();};
@@ -65,8 +72,9 @@ public sealed class TrainerWindow : Form {
  async Task Connect(){
   if(busy)return;busy=true;SetEnabled();Log("正在连接当前游戏……");
   await operationGate.WaitAsync();
-  try{Bridge previous=bridge;bridge=null;if(previous!=null)await Task.Run(()=>previous.Dispose());
-   Bridge next=await Task.Run(()=>new Bridge());bridge=next;var team=await Task.Run(()=>next.ReadTeam());ShowTeam(team,true,fillCurrency:true);
+  try{itemPanel.ConnectionChanged(false,false);Bridge previous=bridge;bridge=null;if(previous!=null)await Task.Run(()=>previous.Dispose());
+   Bridge next=await Task.Run(()=>new Bridge(readOnly));bridge=next;var team=await Task.Run(()=>next.ReadTeam());ShowTeam(team,true,fillCurrency:true);
+   itemPanel.ConnectionChanged(true,!readOnly && next.CanBasicWrites);
    connection.Text="已连接 · PID "+next.Pid;connection.ForeColor=Color.FromArgb(29,112,68);connect.Text="重新连接";Log(next.CompatibilitySummary);
    Log("资源标识："+(String.IsNullOrEmpty(next.Remote.ContentHash)?"未找到 catalog.hash":next.Remote.ContentHash));
    Log("游戏模块 SHA256："+next.Remote.GameHash);
@@ -75,6 +83,32 @@ public sealed class TrainerWindow : Form {
    Log("连接成功，已读取主角和同伴数据。");
   }catch(Exception ex){Disconnect();Log("连接失败："+ex.Message);}
   finally{operationGate.Release();busy=false;SetEnabled();if(closePending)Close();}
+ }
+ async Task<object> RunItemOperation(bool write, Func<Bridge,object> action){
+  if(write && readOnly)throw new InvalidOperationException("只读检查模式仅可查看背包。");
+  var session=bridge;
+  if(session==null)throw new InvalidOperationException("请先在「角色与战斗」连接游戏。");
+  if((busy && pendingItemOperations==0) || closePending)throw new InvalidOperationException("修改器正在执行其他操作，请稍后再试。");
+  pendingItemOperations++;
+  busy=true;
+  SetEnabled();
+  await operationGate.WaitAsync();
+  try{
+   if(closePending)throw new InvalidOperationException("修改器正在关闭。");
+   if(session!=bridge || !session.Alive)throw new InvalidOperationException("游戏连接已变化，请重新连接并读取背包。");
+   if(write && !session.CanBasicWrites)throw new InvalidOperationException("当前游戏连接未通过写入检查。");
+   return await Task.Run(()=>action(session));
+  }finally{
+   try{
+    if(session==bridge && (!session.Alive || session.Remote.Faulted))Disconnect();
+   }finally{
+    operationGate.Release();
+    pendingItemOperations--;
+    busy=pendingItemOperations>0;
+    SetEnabled();
+    if(closePending && !busy)Close();
+   }
+  }
  }
  async Task Heal(){await Operate("全队已按各自生命上限回复 50%",()=>bridge.HealTeam(),false);}
  async Task Operate(string success,Func<Character[]> action,bool fillStats,string editedRole=null,bool sanityEdit=false,bool allowReadOnly=false,bool fillCurrency=false){
@@ -110,7 +144,7 @@ public sealed class TrainerWindow : Form {
   applyCurse.Enabled=curseAmount.Enabled&&curseAmount.Value<=CurseCurrency.Maximum;
  }
  void SetEnabled(){connect.Enabled=!busy;refresh.Enabled=heal.Enabled=restore.Enabled=!busy&&bridge!=null;restore.Enabled=!readOnly&&!busy&&bridge!=null&&bridge.CanGrowth;heal.Enabled=!readOnly&&!busy&&bridge!=null&&bridge.CanBasicWrites;SetCurrencyEnabled();foreach(var p in roles){p.SetEnabled(!readOnly&&!busy&&bridge!=null&&bridge.CanBasicWrites);if(bridge!=null&&!bridge.CanGrowth)p.Apply.Enabled=false;}}
- void Disconnect(){if(hotkey){UnregisterHotKey(Handle,1);hotkey=false;}if(bridge!=null){bridge.Dispose();bridge=null;}connection.Text="未连接";connection.ForeColor=Color.DimGray;connect.Text="连接游戏";ShowCurrency(true);SetEnabled();}
+ void Disconnect(){itemPanel.ConnectionChanged(false,false);if(hotkey){UnregisterHotKey(Handle,1);hotkey=false;}if(bridge!=null){bridge.Dispose();bridge=null;}connection.Text="未连接";connection.ForeColor=Color.DimGray;connect.Text="连接游戏";ShowCurrency(true);SetEnabled();}
  void Log(string s){string line=DateTime.Now.ToString("HH:mm:ss")+"  "+s;history.AppendText(line+Environment.NewLine);if(history.Lines.Length>60)history.Lines=history.Lines.Skip(history.Lines.Length-50).ToArray();}
  protected override void WndProc(ref Message m){if(m.Msg==0x312&&m.WParam.ToInt32()==1){BeginInvoke(new Action(async delegate{await Heal();}));return;}base.WndProc(ref m);}
  sealed class RolePanel {

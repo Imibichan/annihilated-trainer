@@ -71,17 +71,21 @@ sealed class SanityReadbackException : InvalidOperationException {
   Id=id;CharacterKey=character;Actual=actual;
  }
 }
-public sealed class Bridge : IDisposable {
+public sealed partial class Bridge : IDisposable {
  public readonly Remote Remote;readonly Dispatcher ui;readonly long engine,managerClass,servicesField,getValue,setValue;readonly int mapOffset;
  readonly Dictionary<string,long> strings=new Dictionary<string,long>();readonly long scratch;bool disposed,runtimeValidated;
  // Catalog membership is diagnostic evidence, not permission to write.
  // ReadTeam must succeed after ABI and service-schema validation before opening writes.
- public bool CanBasicWrites {get{return !disposed&&runtimeValidated&&Remote!=null&&Remote.StaticEnvelopeValidated&&!Remote.Faulted;}}
+ readonly bool inspectOnly;
+ bool CanReadSession {get{return !disposed&&runtimeValidated&&Remote!=null&&Remote.StaticEnvelopeValidated&&!Remote.Faulted;}}
+ public bool CanBasicWrites {get{return !inspectOnly&&CanReadSession;}}
  public bool CanGrowth {get{return CanBasicWrites;}}
  public decimal? CurrencyBalance {get;private set;}
  public string CompatibilitySummary {get{return Remote.VerifiedBuild?"已识别经典版本，连接成功。":Remote.CurrentAnalyzedBuild?"已识别当前版本，连接成功。":Remote.KnownContent?"已识别游戏资源，已使用通用模式连接。":"新资源版本，已使用通用模式连接。";}}
  public int Pid {get{return Remote.Process.Id;}} public bool Alive{get{return !disposed&&Remote.Alive;}}
- public Bridge(){
+ public Bridge():this(false){}
+ public Bridge(bool inspectOnly){
+  this.inspectOnly=inspectOnly;
   Remote=new Remote();try{
    engine=Remote.FindClass("Naninovel","Engine");managerClass=Remote.FindClass("Naninovel","CustomVariableManager");if(engine==0||managerClass==0)throw new Exception("当前游戏版本不兼容。");
    servicesField=Remote.Field(engine,"services");mapOffset=(int)Remote.Api("field_get_offset",Remote.Field(managerClass,"localVariableMap"));

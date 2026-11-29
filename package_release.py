@@ -1,4 +1,4 @@
-"""Build a V1.6.2 stage or checked release from a player-independent V1.4 toolkit."""
+"""Build a V1.7 stage or checked release from a player-independent V1.4 toolkit."""
 import argparse
 from pathlib import Path
 import shutil
@@ -12,7 +12,7 @@ from zipfile import ZipFile, ZIP_DEFLATED
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-TRAINER = "勇者小队全灭了修改器-v1.6.2.exe"
+TRAINER = "勇者小队全灭了修改器-v1.7.exe"
 SOURCE = "源码"
 DOC_NAMES = {"使用说明.txt", "更新说明.txt", "验证记录.txt", "使用说明.md", "更新说明.md", "验证记录.md"}
 
@@ -93,6 +93,7 @@ def build(stage, base, docs):
     copy_files(replay, stage / "gallery/code/replay", lambda p: p.suffix in {".py", ".json"} and not p.name.startswith("test_"))
     source = stage / SOURCE
     copy_files(HERE / "trainer", source / "trainer", lambda p: p.suffix.lower() in {".cs", ".ico", ".manifest", ".ps1"})
+    copy_files(HERE / "trainer/item_data", source / "trainer/item_data", lambda p: p.suffix in {".py", ".csv"})
     copy_files(replay, source / "replay", lambda p: p.suffix.lower() in {".py", ".json"})
     copy_files(HERE / "tests", source / "tests", lambda p: p.suffix == ".py")
     for name in ("legacy_gallery.py", "replay_index.py"):
@@ -138,7 +139,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base", type=Path, required=True, help="original V1.4 toolkit release folder")
     parser.add_argument("--stage", type=Path, help="optional empty staging folder to retain")
-    parser.add_argument("--docs", type=Path, help="directory containing V1.6.2 使用说明 / 验证记录 / 更新说明")
+    parser.add_argument("--docs", type=Path, help="directory containing V1.7 使用说明 / 验证记录 / 更新说明")
     parser.add_argument("--archive", type=Path, help="write verified release ZIP")
     parser.add_argument("--source-archive", type=Path, help="also write a source-only ZIP")
     args = parser.parse_args()
@@ -154,7 +155,7 @@ def main():
     if args.stage:
         produce(args.stage.resolve())
     else:
-        with tempfile.TemporaryDirectory(prefix="orien-v16-") as workspace:
+        with tempfile.TemporaryDirectory(prefix="orien-v17-") as workspace:
             produce(Path(workspace))
 
 

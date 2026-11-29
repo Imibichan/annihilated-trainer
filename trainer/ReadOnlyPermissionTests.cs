@@ -32,6 +32,42 @@ public class ReadOnlyPermissionTests
         using (var window = new TrainerWindow(readOnly, true))
         {
             Set(window, "bridge", bridge);
+            bool itemActionStarted = false;
+            Func<Bridge,object> itemAction = active => { itemActionStarted = true; return null; };
+            var runItem = typeof(TrainerWindow).GetMethod("RunItemOperation", Fields);
+            if (readOnly)
+            {
+                var write = (Task<object>)runItem.Invoke(window, new object[] { true, itemAction });
+                try { write.GetAwaiter().GetResult(); throw new Exception("read-only item action accepted"); }
+                catch (InvalidOperationException) { Check(!itemActionStarted, "read-only blocks item writes before game access"); }
+            }
+            Set(window, "busy", true);
+            var duringOtherAction = (Task<object>)runItem.Invoke(window, new object[] { false, itemAction });
+            try { duringOtherAction.GetAwaiter().GetResult(); throw new Exception("overlapping inventory action accepted"); }
+            catch (InvalidOperationException) { Check(!itemActionStarted, "inventory cannot overlap another foreground action"); }
+            Set(window, "busy", false);
+            if (!readOnly)
+            using (var process = System.Diagnostics.Process.GetCurrentProcess())
+            using (var releaseRead = new System.Threading.ManualResetEventSlim())
+            {
+                Set(remote, "Process", process);
+                int sequence = 0;
+                Func<Bridge,object> readDetail = active => {
+                    if (!releaseRead.Wait(TimeSpan.FromSeconds(5))) throw new Exception("timed out holding detail read");
+                    return System.Threading.Interlocked.Increment(ref sequence);
+                };
+                Func<Bridge,object> editItem = active => System.Threading.Interlocked.Increment(ref sequence);
+                var detail = (Task<object>)runItem.Invoke(window, new object[] { false, readDetail });
+                var edit = (Task<object>)runItem.Invoke(window, new object[] { true, editItem });
+                Check(!edit.IsCompleted, "a quick click waits for the detail read");
+                releaseRead.Set();
+                var timeout = System.Diagnostics.Stopwatch.StartNew();
+                while (!edit.IsCompleted && timeout.ElapsedMilliseconds < 6000) {
+                    Application.DoEvents(); System.Threading.Thread.Sleep(1);
+                }
+                Check(edit.IsCompleted && (int)detail.GetAwaiter().GetResult() == 1 &&
+                    (int)edit.GetAwaiter().GetResult() == 2, "detail and write finish in selection order");
+            }
             var currency = (NumericUpDown)Find(window, "curseAmount");
             var apply = (Button)Find(window, "applyCurse");
             var status = (Label)Find(window, "curseBalance");
